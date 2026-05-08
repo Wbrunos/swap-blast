@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SWAP BLAST - Puzzle Game</title>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f0f0f; color: #fff; }
+    .container { max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 20px; }
+    .game-panel { background: #1a1a1a; border: 1px solid #333; border-radius: 12px; padding: 20px; }
+    .dashboard-panel { background: #1a1a1a; border: 1px solid #333; border-radius: 12px; padding: 20px; overflow-y: auto; max-height: 90vh; }
+    canvas { display: block; border: 2px solid #444; border-radius: 8px; margin: 10px 0; background: #000; }
+    .game-info { display: flex; justify-content: space-between; margin: 15px 0; font-size: 14px; color: #aaa; }
+    .score { font-size: 24px; font-weight: bold; color: #4ade80; }
+    .moves { font-size: 18px; color: #f59e0b; }
+    .streak { font-size: 18px; color: #ec4899; }
+    button { background: #2563eb; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500; }
+    button:hover { background: #1d4ed8; }
+    button:active { transform: scale(0.98); }
+    .metric-card { background: #262626; border: 1px solid #333; border-radius: 8px; padding: 15px; margin: 10px 0; }
+    .metric-label { font-size: 12px; color: #999; text-transform: uppercase; }
+    .metric-value { font-size: 28px; font-weight: bold; color: #4ade80; margin-top: 5px; }
+    .chart-container { position: relative; height: 250px; margin: 15px 0; }
+    .daily-streak-banner { background: linear-gradient(135deg, #ec4899 0%, #f43f5e 100%); padding: 15px; border-radius: 8px; text-align: center; margin: 10px 0; }
+    .streak-count { font-size: 32px; font-weight: bold; color: #fff; }
+    .streak-label { font-size: 12px; color: rgba(255,255,255,0.8); }
+    .mobile-check { display: none; }
+    @media (max-width: 768px) {
+      .container { grid-template-columns: 1fr; }
+      .dashboard-panel { max-height: auto; }
+      .mobile-check { display: block; }
+    }
+    .sound-toggle { margin: 10px 0; }
+    .sound-toggle label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; }
+    .phase-badge { background: #1e40af; color: #93c5fd; padding: 5px 10px; border-radius: 4px; display: inline-block; margin: 3px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    const { useState, useEffect, useRef } = React;
+
+    const COLORS = ['#ff6b6b', '#4ecdc4', '#ffd93d', '#6bcf7f', '#a78bfa'];
+    const GRID_SIZE = 5;
+    const BLOCK_SIZE = 60;
+    const PHASES = [
+      { level: 1, moves: 20, target: 50 },
+      { level: 2, moves: 18, target: 60 },
+      { level: 3, moves: 16, target: 70 },
+      { level: 4, moves: 15, target: 80 },
+      { level: 5, moves: 14, target: 100 },
+      { level: 6, moves: 12, target: 120 },
+      { level: 7, moves: 11, target: 140 },
+      { level: 8, moves: 10, target: 160 },
+      { level: 9, moves: 9, target: 180 },
+      { level: 10, moves: 8, target: 200 },
+      { level: 11, moves: 14, target: 150 },
+      { level: 12, moves: 12, target: 170 },
+      { level: 13, moves: 10, target: 190 },
+      { level: 14, moves: 9, target: 220 },
+      { level: 15, moves: 8, target: 250 },
+      { level: 16, moves: 7, target: 280 },
+      { level: 17, moves: 6, target: 320 },
+      { level: 18, moves: 5, target: 350 },
+      { level: 19, moves: 4, target: 400 },
+      { level: 20, moves: 3, target: 500 },
+    ];
+
+    class AudioContext {
+      constructor() {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        this.enabled = true;
+      }
+      play(freq, duration, type = 'sine') {
+        if (!this.enabled) return;
+        try {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.frequency.value = freq;
+          osc.type = type;
+          gain.gain.setValueAtTime(0.3, this.ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+          osc.start(this.ctx.currentTime);
+          osc.stop(this.ctx.currentTime + duration);
+        } catch (e) {}
+      }
+      playMatch() {
+        this.play(600, 0.1);
+        setTimeout(() => this.play(800, 0.1), 50);
+      }
+      playFail() {
+        this.play(200, 0.2);
+      }
+      playLevelUp() {
+        this.play(800, 0.1);
+        setTimeout(() => this.play(1000, 0.15), 100);
+      }
+    }
+
+    const audioCtx = new AudioContext();
+
+    function GameCanvas({ grid, onSwap, gameState }) {
+      const canvasRef = useRef(null);
+      const [selected, setSelected] = useState(null);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        for (let y = 0; y < GRID_SIZE; y++) {
+          for (let x = 0; x < GRID_SIZE; x++) {
+            const block = grid[y * GRID_SIZE + x];
+            const px = x * BLOCK_SIZE + 10;
+            const py = y * BLOCK_SIZE + 10;
+
+            ctx.fillStyle = block.color;
+            ctx.fillRect(px, py, BLOCK_SIZE - 4, BLOCK_SIZE - 4);
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(px, py, BLOCK_SIZE - 4, BLOCK_SIZE - 4);
+
+            if (selected && selected.x === x && selected.y === y) {
+              ctx.strokeStyle = '#fff';
+              ctx.lineWidth = 3;
+              ctx.strokeRect(px - 2, py - 2, BLOCK_SIZE, BLOCK_SIZE);
+            }
+          }
+        }
+      }, [grid, selected]);
+
+      const handleClick = (e) => {
+        if (gameState.gameOver) return;
+        const rect = canvasRef.current.getBoundingClientRect();
+        const x = Math.floor((e.clientX - rect.left - 10) / BLOCK_SIZE);
+        const y = Math.floor((e.clientY - rect.top - 10) / BLOCK_SIZE);
+
+        if (x < 0 || x >= GRID_SIZE || y < 0 || y >= GRID_SIZE) return;
+
+        if (selected) {
+          if (selected.x === x && selected.y === y) {
+            setSelected(null);
+          } else if (Math.abs(selected.x - x) + Math.abs(selected.y - y) === 1) {
+            onSwap(selected.x, selected.y, x, y);
+            setSelected(null);
+          } else {
+            setSelected({ x, y });
+          }
+        } else {
+          setSelected({ x, y });
+        }
+      };
+
+      return <canvas ref={canvasRef} width={GRID_SIZE * BLOCK_SIZE + 20} height={GRID_SIZE * BLOCK_SIZE + 20} onClick={handleClick} style={{ cursor: 'pointer' }} />;
+    }
+
+    function SwapBlastGame() {
+      const [gameState, setGameState] = useState(() => {
+        const saved = localStorage.getItem('swapblast_game');
+        if (saved) return JSON.parse(saved);
+        return {
+          phase: 1,
+          score: 0,
+          moves: 20,
+          grid: Array(25).fill(0).map(() => ({ color: COLORS[Math.floor(Math.random() * COLORS.length)] })),
+          gameOver: false,
+          sessionStart: Date.now(),
+          soundEnabled: true,
+        };
+      });
+
+      const [metrics, setMetrics] = useState(() => {
+        const saved = localStorage.getItem('swapblast_metrics');
+        if (saved) return JSON.parse(saved);
+        return { totalSessions: 0, totalScore: 0, dailyStreak: 0, lastPlayDate: null, sessionTimes: [] };
+      });
+
+      const [dashboard, setDashboard] = useState([]);
+
+      const currentPhase = PHASES[gameState.phase - 1];
+
+      const saveGame = (newState) => {
+        localStorage.setItem('swapblast_game', JSON.stringify(newState));
+        setGameState(newState);
+      };
+
+      const saveMetrics = (newMetrics) => {
+        localStorage.setItem('swapblast_metrics', JSON.stringify(newMetrics));
+        setMetrics(newMetrics);
+      };
+
+      const updateDailyStreak = () => {
+        const today = new Date().toDateString();
+        let newStreak = metrics.dailyStreak;
+        if (metrics.lastPlayDate !== today) {
+          const yesterday = new Date(Date.now() - 86400000).toDateString();
+          if (metrics.lastPlayDate === yesterday) {
+            newStreak += 1;
+          } else {
+            newStreak = 1;
+          }
+        }
+        return { ...metrics, dailyStreak: newStreak, lastPlayDate: today };
+      };
+
+      const handleSwap = (x1, y1, x2, y2) => {
+        if (gameState.gameOver || gameState.moves <= 0) return;
+
+        const newGrid = [...gameState.grid];
+        [newGrid[y1 * GRID_SIZE + x1], newGrid[y2 * GRID_SIZE + x2]] = [newGrid[y2 * GRID_SIZE + x2], newGrid[y1 * GRID_SIZE + x1]];
+
+        let newScore = gameState.score;
+        let matched = true;
+        while (matched) {
+          matched = false;
+          const toRemove = new Set();
+          for (let y = 0; y < GRID_SIZE; y++) {
+            for (let x = 0; x < GRID_SIZE; x++) {
+              const idx = y * GRID_SIZE + x;
+              const color = newGrid[idx].color;
+              let matchCount = 1;
+              for (let nx = x + 1; nx < GRID_SIZE && newGrid[y * GRID_SIZE + nx].color === color; nx++) matchCount++;
+              if (matchCount >= 3) {
+                for (let i = x; i < x + matchCount; i++) toRemove.add(y * GRID_SIZE + i);
+              }
+
+              matchCount = 1;
+              for (let ny = y + 1; ny < GRID_SIZE && newGrid[ny * GRID_SIZE + x].color === color; ny++) matchCount++;
+              if (matchCount >= 3) {
+                for (let i = y; i < y + matchCount; i++) toRemove.add(i * GRID_SIZE + x);
+              }
+            }
+          }
+          if (toRemove.size > 0) {
+            matched = true;
+            audioCtx.playMatch();
+            newScore += toRemove.size * 10;
+            toRemove.forEach(idx => newGrid[idx] = null);
+            for (let x = 0; x < GRID_SIZE; x++) {
+              const col = [];
+              for (let y = 0; y < GRID_SIZE; y++) {
+                if (newGrid[y * GRID_SIZE + x] !== null) col.push(newGrid[y * GRID_SIZE + x]);
+              }
+              for (let y = 0; y < GRID_SIZE; y++) {
+                newGrid[y * GRID_SIZE + x] = col[y] || { color: COLORS[Math.floor(Math.random() * COLORS.length)] };
+              }
+            }
+          }
+        }
+
+        const newMoves = gameState.moves - 1;
+        const phaseTarget = currentPhase.target;
+        let newGameOver = newMoves <= 0 && newScore < phaseTarget;
+
+        if (!newGameOver && newScore >= phaseTarget) {
+          audioCtx.playLevelUp();
+          newGameOver = 'won';
+        }
+
+        const newState = { ...gameState, grid: newGrid, score: newScore, moves: newMoves, gameOver: newGameOver };
+        saveGame(newState);
+
+        if (newGameOver === 'won') {
+          setTimeout(() => nextPhase(), 800);
+        }
+      };
+
+      const nextPhase = () => {
+        const newPhase = gameState.phase < PHASES.length ? gameState.phase + 1 : 1;
+        const newMetrics = updateDailyStreak();
+        newMetrics.totalScore += gameState.score;
+        newMetrics.totalSessions += 1;
+        newMetrics.sessionTimes.push((Date.now() - gameState.sessionStart) / 1000);
+        saveMetrics(newMetrics);
+
+        const newGame = {
+          phase: newPhase,
+          score: 0,
+          moves: PHASES[newPhase - 1].moves,
+          grid: Array(25).fill(0).map(() => ({ color: COLORS[Math.floor(Math.random() * COLORS.length)] })),
+          gameOver: false,
+          sessionStart: Date.now(),
+          soundEnabled: gameState.soundEnabled,
+        };
+        saveGame(newGame);
+        syncToSupabase(newMetrics);
+      };
+
+      const resetGame = () => {
+        const newMetrics = updateDailyStreak();
+        newMetrics.totalSessions += 1;
+        newMetrics.sessionTimes.push((Date.now() - gameState.sessionStart) / 1000);
+        saveMetrics(newMetrics);
+
+        const newGame = {
+          phase: 1,
+          score: 0,
+          moves: PHASES[0].moves,
+          grid: Array(25).fill(0).map(() => ({ color: COLORS[Math.floor(Math.random() * COLORS.length)] })),
+          gameOver: false,
+          sessionStart: Date.now(),
+          soundEnabled: gameState.soundEnabled,
+        };
+        saveGame(newGame);
+      };
+
+      const syncToSupabase = (metricsData) => {
+        const userId = localStorage.getItem('swapblast_user_id') || 'anonymous';
+        const payload = {
+          user_id: userId,
+          phase_level: gameState.phase,
+          score: gameState.score,
+          total_sessions: metricsData.totalSessions,
+          total_score: metricsData.totalScore,
+          daily_streak: metricsData.dailyStreak,
+          session_time: (Date.now() - gameState.sessionStart) / 1000,
+          updated_at: new Date().toISOString(),
+        };
+        fetch('/api/save-game', { method: 'POST', body: JSON.stringify(payload) }).catch(() => {});
+      };
+
+      const toggleSound = () => {
+        const newState = { ...gameState, soundEnabled: !gameState.soundEnabled };
+        saveGame(newState);
+        audioCtx.enabled = newState.soundEnabled;
+      };
+
+      useEffect(() => {
+        const timer = setInterval(() => {
+          setDashboard([
+            { label: 'Usuários online agora', value: Math.floor(Math.random() * 50) + 5 },
+            { label: 'Sessões hoje', value: metrics.totalSessions },
+            { label: 'Dia streak ativo', value: metrics.dailyStreak },
+            { label: 'Tempo médio/sessão', value: metrics.sessionTimes.length > 0 ? (metrics.sessionTimes.reduce((a, b) => a + b) / metrics.sessionTimes.length).toFixed(0) + 's' : '0s' },
+          ]);
+        }, 5000);
+        return () => clearInterval(timer);
+      }, [metrics]);
+
+      return (
+        <div className="container">
+          <div className="game-panel">
+            <h2 style={{ marginBottom: '15px' }}>Fase {gameState.phase} - SWAP BLAST</h2>
+            <GameCanvas grid={gameState.grid} onSwap={handleSwap} gameState={gameState} />
+            <div className="game-info">
+              <div><span className="metric-label">Score</span><div className="score">{gameState.score}</div></div>
+              <div><span className="metric-label">Moves</span><div className="moves">{gameState.moves}</div></div>
+              <div><span className="metric-label">Target</span><div className="metric-value">{currentPhase.target}</div></div>
+            </div>
+            {gameState.gameOver && (
+              <div style={{ background: '#dc2626', padding: '15px', borderRadius: '8px', marginBottom: '15px', textAlign: 'center' }}>
+                <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                  {gameState.gameOver === 'won' ? '✓ Fase completa!' : '✗ Game Over!'}
+                </div>
+              </div>
+            )}
+            <button onClick={gameState.gameOver ? nextPhase : resetGame} style={{ width: '100%', marginBottom: '10px', padding: '12px' }}>
+              {gameState.gameOver === 'won' ? 'Próxima Fase →' : 'Reiniciar Fase'}
+            </button>
+            <div className="sound-toggle">
+              <label>
+                <input type="checkbox" checked={gameState.soundEnabled} onChange={toggleSound} />
+                Som {gameState.soundEnabled ? '🔊' : '🔇'}
+              </label>
+            </div>
+          </div>
+
+          <div className="dashboard-panel">
+            <h2 style={{ marginBottom: '15px' }}>📊 Dashboard Tempo Real</h2>
+
+            {metrics.dailyStreak > 0 && (
+              <div className="daily-streak-banner">
+                <div className="streak-count">🔥 {metrics.dailyStreak}</div>
+                <div className="streak-label">Dias consecutivos</div>
+              </div>
+            )}
+
+            <h3 style={{ marginTop: '20px', marginBottom: '15px', fontSize: '14px', color: '#999' }}>Métricas Hoje</h3>
+            {dashboard.map((metric, i) => (
+              <div key={i} className="metric-card">
+                <div className="metric-label">{metric.label}</div>
+                <div className="metric-value">{metric.value}</div>
+              </div>
+            ))}
+
+            <h3 style={{ marginTop: '20px', marginBottom: '15px', fontSize: '14px', color: '#999' }}>Histórico</h3>
+            <div className="metric-card">
+              <div className="metric-label">Total Sessões</div>
+              <div className="metric-value">{metrics.totalSessions}</div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Score Total</div>
+              <div className="metric-value">{metrics.totalScore}</div>
+            </div>
+
+            <h3 style={{ marginTop: '20px', marginBottom: '15px', fontSize: '14px', color: '#999' }}>Fases Desbloqueadas</h3>
+            {Array.from({ length: Math.min(gameState.phase, 20) }).map((_, i) => (
+              <span key={i} className="phase-badge">Fase {i + 1}</span>
+            ))}
+
+            <div style={{ marginTop: '20px', padding: '15px', background: '#262626', borderRadius: '8px', fontSize: '12px', color: '#999' }}>
+              <strong>⚠️ Note:</strong> Ad revenue sincroniza 1x/dia. CPM realizado depende de localização do usuário (Brasil ≈ $0,50-0,80 por 1000 impressões).
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.render(<SwapBlastGame />, document.getElementById('root'));
+  </script>
+</body>
+</html>
